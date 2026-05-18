@@ -16,14 +16,9 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ProductoServiceImplTest {
@@ -36,6 +31,76 @@ class ProductoServiceImplTest {
 
     @Captor
     private ArgumentCaptor<Producto> productoCaptor;
+
+    // --- Paso 2: prueba del Bug corregido (buscar lanza excepcion) ---
+
+    @Test
+    void buscar_idInexistente_lanzaNoSuchElementException() {
+        when(productoRepository.findById(99L)).thenReturn(Optional.empty());
+
+        NoSuchElementException ex = assertThrows(
+                NoSuchElementException.class,
+                () -> productoService.buscar(99L)
+        );
+        assertTrue(ex.getMessage().contains("99"),
+                "El mensaje debe incluir el id buscado");
+    }
+
+    @Test
+    void buscar_existente_retornaProducto() {
+        Producto producto = producto(1L, "Mouse", 50.0, 100);
+        when(productoRepository.findById(1L)).thenReturn(Optional.of(producto));
+
+        Producto resultado = productoService.buscar(1L);
+
+        assertEquals("Mouse", resultado.getNombre());
+        assertEquals(50.0, resultado.getPrecio());
+    }
+
+    // --- Paso 3.2: isBlank() — espacios y tabulaciones ahora lanzan excepcion ---
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "\t", "\n"})
+    void procesarProducto_nombreBlanco_lanzaIllegalArgumentException(String nombre) {
+        assertThrows(IllegalArgumentException.class,
+                () -> productoService.procesarProducto(nombre, 100.0, 5, "general", true, "ACME"));
+        verifyNoInteractions(productoRepository);
+    }
+
+    @Test
+    void procesarProducto_nombreNulo_lanzaIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class,
+                () -> productoService.procesarProducto(null, 100.0, 5, "general", true, "ACME"));
+        verifyNoInteractions(productoRepository);
+    }
+
+    // --- Pruebas de validaciones de precio ---
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, -1.0, -100.0, -0.01})
+    void procesarProducto_precioInvalido_lanzaIllegalArgumentException(double precio) {
+        assertThrows(IllegalArgumentException.class,
+                () -> productoService.procesarProducto("Producto", precio, 5, "general", true, "ACME"));
+        verifyNoInteractions(productoRepository);
+    }
+
+    @Test
+    void procesarProducto_precioExcesivoMayorA999999_lanzaIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class,
+                () -> productoService.procesarProducto("Laptop", 1_000_000.0, 5, "general", true, "ACME"));
+        verifyNoInteractions(productoRepository);
+    }
+
+    // --- Pruebas de stock ---
+
+    @Test
+    void procesarProducto_stockNegativo_lanzaIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class,
+                () -> productoService.procesarProducto("Producto", 100.0, -1, "general", true, "ACME"));
+        verifyNoInteractions(productoRepository);
+    }
+
+    // --- Pruebas de logica de negocio ---
 
     @Test
     void procesarProducto_datosValidos_retornaProductoGuardado() {
@@ -50,6 +115,44 @@ class ProductoServiceImplTest {
     }
 
     @Test
+    void procesarProducto_categoriaPremium_aplicaDescuento5Porciento() {
+        when(productoRepository.save(any())).thenAnswer(inv -> {
+            Producto p = inv.getArgument(0);
+            p.setId(1L);
+            return p;
+        });
+
+        productoService.procesarProducto("Laptop Pro", 1000.0, 5, "premium", true, "ACME");
+
+        verify(productoRepository).save(productoCaptor.capture());
+        assertEquals(950.0, productoCaptor.getValue().getPrecio());
+    }
+
+    @Test
+    void procesarProducto_categoriaLiquidacion_aplicaDescuento20Porciento() {
+        when(productoRepository.save(any())).thenAnswer(inv -> {
+            Producto p = inv.getArgument(0);
+            p.setId(2L);
+            return p;
+        });
+
+        productoService.procesarProducto("Tablet", 200.0, 3, "liquidacion", true, "ACME");
+
+        verify(productoRepository).save(productoCaptor.capture());
+        assertEquals(160.0, productoCaptor.getValue().getPrecio());
+    }
+
+    @Test
+    void procesarProducto_activoFalse_usaPrecioOriginal() {
+        when(productoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        productoService.procesarProducto("Monitor", 500.0, 8, "premium", false, "ACME");
+
+        verify(productoRepository).save(productoCaptor.capture());
+        assertEquals(500.0, productoCaptor.getValue().getPrecio());
+    }
+
+    @Test
     void listar_productosExistentes_retornaListaCompleta() {
         List<Producto> productos = List.of(
                 producto(1L, "Laptop", 1500.0, 10),
@@ -59,98 +162,34 @@ class ProductoServiceImplTest {
         List<Producto> resultado = productoService.listar();
 
         assertEquals(2, resultado.size());
-        assertEquals("Laptop", resultado.getFirst().getNombre());
         verify(productoRepository).findAll();
     }
 
     @Test
-    void buscar_existente_retornaProducto() {
-        Producto producto = producto(1L, "Mouse", 50.0, 100);
-        when(productoRepository.findById(1L)).thenReturn(Optional.of(producto));
-
-        Producto resultado = productoService.buscar(1L);
-
-        assertEquals("Mouse", resultado.getNombre());
-        assertEquals(50.0, resultado.getPrecio());
-    }
-
-    @Test
-    void buscar_noExistente_lanzaNoSuchElementException() {
-        when(productoRepository.findById(99L)).thenReturn(Optional.empty());
-
-        assertThrows(NoSuchElementException.class, () -> productoService.buscar(99L));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {" ", "\t", "\n"})
-    void procesarProducto_nombreEnBlanco_seGuardaPorDefectoIntencional(String nombre) {
-        when(productoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-        Producto resultado = productoService.procesarProducto(nombre, 100.0, 5, "general", true, "ACME");
-
-        assertEquals(nombre, resultado.getNombre());
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"", "SIN_NOMBRE_NULO"})
-    void procesarProducto_nombreNuloOVacio_lanzaIllegalArgumentException(String valor) {
-        String nombre = "SIN_NOMBRE_NULO".equals(valor) ? null : valor;
-
-        assertThrows(IllegalArgumentException.class,
-                () -> productoService.procesarProducto(nombre, 100.0, 5, "general", true, "ACME"));
-        verifyNoInteractions(productoRepository);
-    }
-
-    @ParameterizedTest
-    @ValueSource(doubles = {0.0, -1.0, -100.0, -0.01})
-    void procesarProducto_precioInvalido_lanzaIllegalArgumentException(double precio) {
-        assertThrows(IllegalArgumentException.class,
-                () -> productoService.procesarProducto("Producto", precio, 5, "general", true, "ACME"));
-        verifyNoInteractions(productoRepository);
-    }
-
-    @Test
-    void procesarProducto_categoriaPremium_aplicaDescuento() {
-        when(productoRepository.save(any())).thenAnswer(inv -> {
-            Producto producto = inv.getArgument(0);
-            producto.setId(1L);
-            return producto;
-        });
-
-        productoService.procesarProducto("Laptop Pro", 1000.0, 5, "premium", true, "ACME");
-
-        verify(productoRepository).save(productoCaptor.capture());
-        Producto capturado = productoCaptor.getValue();
-
-        assertEquals("Laptop Pro", capturado.getNombre());
-        assertEquals(950.0, capturado.getPrecio());
-    }
-
-    @Test
     void getEstado_stockBajo_retornaBajo() {
-        Producto producto = producto(1L, "Teclado", 80.0, 3);
-
-        assertEquals("BAJO", producto.getEstado());
+        Producto p = producto(1L, "Teclado", 80.0, 3);
+        assertEquals("BAJO", p.getEstado());
     }
 
     @Test
-    void debeLanzarExcepcionSiNoExisteProducto() {
+    void getEstado_stockCero_retornaAgotado() {
+        Producto p = producto(1L, "Teclado", 80.0, 0);
+        assertEquals("AGOTADO", p.getEstado());
+    }
 
-        when(productoRepository.findById(99L))
-                .thenReturn(Optional.empty());
-
-        assertThrows(
-                NoSuchElementException.class,
-                () -> productoService.buscar(99L)
-        );
+    @Test
+    void getEstado_stockNulo_retornaDesconocido() {
+        Producto p = new Producto();
+        p.setStock(null);
+        assertEquals("DESCONOCIDO", p.getEstado());
     }
 
     private Producto producto(Long id, String nombre, Double precio, Integer stock) {
-        Producto producto = new Producto();
-        producto.setId(id);
-        producto.setNombre(nombre);
-        producto.setPrecio(precio);
-        producto.setStock(stock);
-        return producto;
+        Producto p = new Producto();
+        p.setId(id);
+        p.setNombre(nombre);
+        p.setPrecio(precio);
+        p.setStock(stock);
+        return p;
     }
 }

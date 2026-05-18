@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.NoSuchElementException;
 
 @RestController
 @RequestMapping("/api/productos")
@@ -31,10 +32,8 @@ public class ProductoController {
 
     @GetMapping("/{id}")
     public ResponseEntity<Producto> buscar(@PathVariable Long id) {
+        // buscar() ya lanza NoSuchElementException si no existe, manejado por @ExceptionHandler
         Producto producto = productoService.buscar(id);
-        if (producto == null) {
-            return ResponseEntity.notFound().build();
-        }
         return ResponseEntity.ok(producto);
     }
 
@@ -50,8 +49,8 @@ public class ProductoController {
         return ResponseEntity.status(HttpStatus.CREATED).body(creado);
     }
 
-    @ExceptionHandler(RuntimeException.class)
-    public ResponseEntity<Void> manejarNoEncontrado(RuntimeException exception) {
+    @ExceptionHandler(NoSuchElementException.class)
+    public ResponseEntity<Void> manejarNoEncontrado(NoSuchElementException exception) {
         return ResponseEntity.notFound().build();
     }
 }

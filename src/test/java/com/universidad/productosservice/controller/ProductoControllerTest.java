@@ -10,6 +10,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.util.NoSuchElementException;
 
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -63,8 +64,21 @@ class ProductoControllerTest {
     }
 
     @Test
+    void buscarProducto_existente_retorna200() throws Exception {
+        Producto producto = producto(1L, "Laptop", 1500.0, 10);
+        when(productoService.buscar(1L)).thenReturn(producto);
+
+        mockMvc.perform(get("/api/productos/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nombre").value("Laptop"));
+    }
+
+    // FIX: el servicio ahora lanza NoSuchElementException en lugar de retornar null.
+    // El @ExceptionHandler del controller lo convierte en 404.
+    @Test
     void buscarProducto_noExistente_retorna404() throws Exception {
-        when(productoService.buscar(99L)).thenReturn(null);
+        when(productoService.buscar(99L))
+                .thenThrow(new NoSuchElementException("Producto no encontrado: 99"));
 
         mockMvc.perform(get("/api/productos/99"))
                 .andExpect(status().isNotFound());
